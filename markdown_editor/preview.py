@@ -100,6 +100,9 @@ class Preview(Gtk.Box):
         "settled": (GObject.SignalFlags.RUN_LAST, None, ()),
         # Every diagram is drawn, after render_all_diagrams().
         "diagrams-complete": (GObject.SignalFlags.RUN_LAST, None, ()),
+        # The lightbox asks to export a picture: the request as JSON
+        # ({format, kind, name} plus `svg` markup or an image `src`).
+        "export-image": (GObject.SignalFlags.RUN_LAST, None, (str,)),
     }
 
     def __init__(self) -> None:
@@ -343,6 +346,9 @@ class Preview(Gtk.Box):
             self.emit("toggle-task", int(msg.get("line", -1)))
         elif kind == "reveal":
             self.emit("reveal-line", int(msg.get("line", 0)))
+        elif kind == "export-image":
+            if msg.get("format") in ("svg", "png", "pdf") and (isinstance(msg.get("svg"), str) or isinstance(msg.get("src"), str)):
+                self.emit("export-image", json.dumps(msg))
         elif kind == "copy":
             Gdk.Display.get_default().get_clipboard().set(msg.get("text", ""))
 

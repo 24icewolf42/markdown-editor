@@ -92,6 +92,8 @@ class DocumentPage(Gtk.Box):
         "cursor-moved": (GObject.SignalFlags.RUN_LAST, None, ()),
         "open-link": (GObject.SignalFlags.RUN_LAST, None, (str,)),
         "toast": (GObject.SignalFlags.RUN_LAST, None, (str,)),
+        # A picture to export from the preview (JSON request, see Preview).
+        "export-image": (GObject.SignalFlags.RUN_LAST, None, (str,)),
         # The file is loaded and the cursor restored.
         "loaded": (GObject.SignalFlags.RUN_LAST, None, ()),
     }
@@ -266,6 +268,7 @@ class DocumentPage(Gtk.Box):
             self.preview.connect("toggle-task", lambda _p, line: self.editing.toggle_task_at_line(line))
             self.preview.connect("reveal-line", self._on_reveal_line)
             self.preview.connect("rendered", self._on_preview_rendered)
+            self.preview.connect("export-image", lambda _p, request: self.emit("export-image", request))
             self.preview_area.append(self.preview)
             self._preview_dirty = True
         return self.preview
