@@ -19,6 +19,10 @@ from .document import MARKDOWN_SUFFIXES, DocumentPage
 from .preview import VENDOR_DIR, WEB_DIR, katex_cdn_css
 from .settings import Settings
 
+# The process umask, for files written through a temporary name.
+_UMASK = os.umask(0o022)
+os.umask(_UMASK)
+
 FORMAT_ITEMS = [
     # (section, [(label, target, accel)])
     (None, [
@@ -974,7 +978,6 @@ class Window(Adw.ApplicationWindow):
         fmt = request.get("format")
         if fmt not in self.EXPORT_FORMATS or getattr(self, "_exporting_image", False):
             return  # one export dialog at a time (double clicks on a button)
-        self._exporting_image = True
         label, mime = self.EXPORT_FORMATS[fmt]
         name = "".join(c for c in str(request.get("name") or "") if c.isalnum() or c in "-_ .").strip(" .")[:60] or "image"
         if request.get("kind") != "image":
@@ -999,6 +1002,7 @@ class Window(Adw.ApplicationWindow):
                 return
             self.export_image_to(request, file)
 
+        self._exporting_image = True
         dialog.save(self, None, done)
 
     def export_image_to(self, request: dict, file: Gio.File, on_done=None) -> None:
@@ -1018,6 +1022,11 @@ class Window(Adw.ApplicationWindow):
                 out = image_export.convert(data, fmt)
                 # A new temporary file next to the target, renamed over it when complete.
                 fd, tmp = tempfile.mkstemp(prefix=".export-", suffix=".part", dir=os.path.dirname(path) or ".")
+                # mkstemp makes the file private; give it the mode a new file gets.
+                try:
+                    os.fchmod(fd, os.stat(path).st_mode & 0o7777)
+                except OSError:
+                    os.fchmod(fd, 0o666 & ~_UMASK)
                 with os.fdopen(fd, "wb") as f:
                     f.write(out)
                 os.replace(tmp, path)

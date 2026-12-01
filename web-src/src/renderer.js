@@ -1389,10 +1389,10 @@ function lightboxName(el, kind) {
   }
   const sel = kind === "diagram" ? "#content .mermaid" : "#content svg";
   const own = kind === "diagram" ? el.closest(".mermaid") : el;
-  // Count what the lightbox opens: rendered diagrams, or graphics other than
-  // diagrams, icons and formulas.
+  // Diagrams by their place in the document (drawn or not, so the number is
+  // stable); graphics other than diagrams, icons and formulas.
   const list = [...document.querySelectorAll(sel)].filter((x) =>
-    kind === "diagram" ? !!x.querySelector(":scope > svg") : !x.closest(".mermaid") && zoomTarget(x) === x);
+    kind === "diagram" || (!x.closest(".mermaid") && zoomTarget(x) === x));
   const i = list.indexOf(own);
   return `${kind === "diagram" ? "diagram" : "graphic"}-${i >= 0 ? i + 1 : 1}`;
 }
@@ -1447,6 +1447,7 @@ function openLightbox(el) {
   }, { passive: false });
   box.addEventListener("pointerdown", (ev) => {
     lb.dragged = false;
+    clearTimeout(lb.closeTimer);
     if (ev.button !== 0 || toolbar.contains(ev.target)) return;
     lb.drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, x: lb.x, y: lb.y, moved: false };
     try {
@@ -1488,7 +1489,7 @@ function openLightbox(el) {
     else if (!dragged && ev.detail <= 1 && !toolbar.contains(ev.target) && !item.contains(ev.target)) {
       // Closed after the double-click interval: a double-click zooms instead.
       clearTimeout(lb.closeTimer);
-      lb.closeTimer = setTimeout(closeLightbox, 280);
+      lb.closeTimer = setTimeout(closeLightbox, 400); // GTK's double-click time
     }
   });
   box.addEventListener("dblclick", (ev) => {
@@ -1557,6 +1558,7 @@ function lightboxCenter() {
 }
 
 function lightboxAction(act, format) {
+  clearTimeout(lightbox.closeTimer);
   const [cx, cy] = lightboxCenter();
   if (act === "zoom-in") lightboxZoomAt(1.25, cx, cy);
   else if (act === "zoom-out") lightboxZoomAt(0.8, cx, cy);
@@ -1568,6 +1570,7 @@ function lightboxAction(act, format) {
 
 function lightboxKey(ev) {
   if (!lightbox || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  clearTimeout(lightbox.closeTimer);
   const pan = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[ev.key];
   if (ev.key === "Escape") closeLightbox();
   else if (ev.key === "+" || ev.key === "=") lightboxAction("zoom-in");

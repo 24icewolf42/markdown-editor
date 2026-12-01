@@ -462,6 +462,10 @@ class Driver:
         win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
         yield lambda: "err" in out
         check("image exports as PNG", out["err"] is None and target.read_bytes().startswith(b"\x89PNG"), str(out["err"]))
+        umask = os.umask(0o022)
+        os.umask(umask)
+        check("exported file gets the normal file mode", (target.stat().st_mode & 0o777) == (0o666 & ~umask), oct(target.stat().st_mode))
+        check("no temporary files are left", not list(tmp.glob(".export-*")))
         self.js(pics, "GME.closeLightbox(); 1")
         yield 0.6  # clicks right after closing belong to the closing gesture
         box = self.js(pics, """(() => {
