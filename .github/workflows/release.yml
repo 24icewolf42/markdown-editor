@@ -21,7 +21,10 @@ jobs:
         with:
           node-version: 22
       - name: Unit tests
-        run: python3 -m unittest discover tests -v
+        run: |
+          # Image export uses GdkPixbuf, librsvg and pycairo through GObject introspection.
+          sudo apt-get install -y --no-install-recommends gir1.2-gdkpixbuf-2.0 gir1.2-rsvg-2.0 python3-gi-cairo
+          python3 -m unittest discover tests -v
       - name: Flatpak npm sources match the lockfile
         run: python3 packaging/flatpak/check-node-sources.py
       - name: Preview rendering tests
