@@ -59,13 +59,15 @@ WebKitGTK.
     `index.md`.
   - Other files open in the default application, and web links open in the browser.
 - Clicking an image, a diagram or an inline SVG graphic opens it in a lightbox above the document:
-  - The wheel (or a touchpad pinch) zooms around the pointer and dragging moves the picture; the
-    document behind stays where it is. Double-click zooms in, or back to fit.
+  - The wheel zooms around the pointer and dragging moves the picture; the document behind stays
+    where it is. Double-click zooms in, or back to fit; a click beside the picture closes it.
   - Keys: `+` and `-` zoom, `0` fits, `1` shows the original size, the arrow keys move, Esc closes.
   - **Export** saves the picture as SVG, PNG or PDF. Mermaid diagrams are drawn again for export,
     with their labels as SVG text and in the light theme unless the diagram sets its own, so the
-    files open in any SVG editor and print well. PNG is rendered at twice the size; PDF stays
-    vector. Images keep their pixels (an SVG export of a photo embeds it).
+    files open in any SVG editor and print well. PNG is rendered at twice the size (at most 8192
+    pixels on the longer side); PDF stays vector. Images keep their pixels (an SVG export of a photo
+    embeds it). PNG and PDF export of vector pictures needs librsvg and pycairo, which GNOME
+    desktops and the Flatpak include.
 - Print, or print to PDF (Ctrl+P), and export to a self-contained HTML file.
 
 ### Rendering support

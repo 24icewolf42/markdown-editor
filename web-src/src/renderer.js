@@ -1198,6 +1198,7 @@ document.addEventListener(
 // Printing shows changelogs expanded; the reader's state is restored after.
 let printOpened = [];
 window.addEventListener("beforeprint", () => {
+  closeLightbox();
   printOpened = [...document.querySelectorAll("details.changelog:not([open])")];
   for (const d of printOpened) d.open = true;
 });
@@ -1306,6 +1307,18 @@ document.addEventListener("dblclick", (ev) => {
 const LB_MIN = 0.05;
 const LB_MAX = 40;
 let lightbox = null;
+let lightboxClosedAt = -Infinity;
+
+// The rest of a click sequence that closed the lightbox must not reach the
+// document underneath (a link, a task checkbox, another picture).
+for (const type of ["click", "dblclick"]) {
+  document.addEventListener(type, (ev) => {
+    if (!lightbox && performance.now() - lightboxClosedAt < 450) {
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+  }, true);
+}
 
 const LB_TOOLBAR = `
 <button type="button" data-act="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
@@ -1376,7 +1389,10 @@ function lightboxName(el, kind) {
   }
   const sel = kind === "diagram" ? "#content .mermaid" : "#content svg";
   const own = kind === "diagram" ? el.closest(".mermaid") : el;
-  const list = [...document.querySelectorAll(sel)].filter((x) => kind === "diagram" || !x.parentElement.closest("svg"));
+  // Count what the lightbox opens: rendered diagrams, or graphics other than
+  // diagrams, icons and formulas.
+  const list = [...document.querySelectorAll(sel)].filter((x) =>
+    kind === "diagram" ? !!x.querySelector(":scope > svg") : !x.closest(".mermaid") && zoomTarget(x) === x);
   const i = list.indexOf(own);
   return `${kind === "diagram" ? "diagram" : "graphic"}-${i >= 0 ? i + 1 : 1}`;
 }
@@ -1430,6 +1446,7 @@ function openLightbox(el) {
     lightboxZoomAt(Math.exp(-ev.deltaY * unit * 0.0018), ev.clientX, ev.clientY);
   }, { passive: false });
   box.addEventListener("pointerdown", (ev) => {
+    lb.dragged = false;
     if (ev.button !== 0 || toolbar.contains(ev.target)) return;
     lb.drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, x: lb.x, y: lb.y, moved: false };
     try {
@@ -1468,10 +1485,15 @@ function openLightbox(el) {
     const dragged = lb.dragged;
     lb.dragged = false;
     if (button && toolbar.contains(button)) lightboxAction(button.dataset.act, button.dataset.format);
-    else if (!dragged && !toolbar.contains(ev.target) && !item.contains(ev.target)) closeLightbox();
+    else if (!dragged && ev.detail <= 1 && !toolbar.contains(ev.target) && !item.contains(ev.target)) {
+      // Closed after the double-click interval: a double-click zooms instead.
+      clearTimeout(lb.closeTimer);
+      lb.closeTimer = setTimeout(closeLightbox, 280);
+    }
   });
   box.addEventListener("dblclick", (ev) => {
     ev.stopPropagation();
+    clearTimeout(lb.closeTimer);
     if (toolbar.contains(ev.target)) return;
     if (lb.fitted) lightboxZoomAt(2.5, ev.clientX, ev.clientY);
     else lightboxFit();
@@ -1484,6 +1506,8 @@ function closeLightbox() {
   const lb = lightbox;
   if (!lb) return;
   lightbox = null;
+  clearTimeout(lb.closeTimer);
+  lightboxClosedAt = performance.now();
   document.removeEventListener("keydown", lb.onKey, true);
   window.removeEventListener("resize", lb.onResize);
   lb.box.remove();
@@ -1555,7 +1579,8 @@ function lightboxKey(ev) {
     lightbox.y += pan[1];
     lightbox.fitted = false;
     lightboxApply();
-  } else if (![" ", "PageUp", "PageDown", "Home", "End"].includes(ev.key)) return;
+  } else if (ev.key === " " && ev.target.closest && ev.target.closest(".lb-toolbar button")) return;
+  else if (![" ", "PageUp", "PageDown", "Home", "End"].includes(ev.key)) return;
   // Handled here, and keys that would scroll the document stay put.
   ev.preventDefault();
   ev.stopPropagation();
@@ -1590,7 +1615,11 @@ async function portableDiagram(source) {
   const mermaid = await loadMermaid();
   const font = getComputedStyle(document.body).fontFamily.replace(/["']/g, "");
   const cfg = { htmlLabels: false, flowchart: { htmlLabels: false }, fontFamily: font };
-  if (!/\btheme\b["']?\s*:/.test(source)) cfg.theme = "default";
+  // Only the diagram's own configuration counts: its front matter and
+  // %%{init}%% directives, not label text that mentions a theme.
+  const fm = /^\s*---\s*\n([\s\S]*?)\n\s*---/.exec(source);
+  const config = (fm ? fm[1] : "") + (source.match(/%%\{[\s\S]*?\}%%/g) || []).join("\n");
+  if (!/\btheme\b["']?\s*:/.test(config)) cfg.theme = "default";
   const id = `mermaid-export-${++state.mermaidSeq}`;
   try {
     const { svg } = await mermaid.render(id, `${source}\n%%{init: ${JSON.stringify(cfg)}}%%\n`);

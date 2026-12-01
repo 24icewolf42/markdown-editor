@@ -30,6 +30,16 @@ class ImageExportTests(unittest.TestCase):
 
     def test_svg_as_svg_gets_xml_header(self):
         self.assertTrue(ie.convert(SVG, "svg").startswith(b"<?xml"))
+        out = ie.convert(b"\xef\xbb\xbf" + SVG, "svg")
+        self.assertEqual(out.count(b"<?xml"), 1)
+        self.assertNotIn(b"\xef\xbb\xbf", out)
+
+    def test_compressed_and_long_prolog_svg(self):
+        import gzip
+
+        self.assertEqual(ie.convert(gzip.compress(SVG), "svg").split(b"\n", 1)[1], SVG)
+        long = b"<!-- " + b"x" * 10000 + b" -->\n" + SVG
+        self.assertTrue(ie.is_svg(long))
 
     @unittest.skipIf(ie.Rsvg is None, "librsvg not available")
     def test_svg_to_png_is_twice_the_size(self):
@@ -69,6 +79,10 @@ class ImageExportTests(unittest.TestCase):
             ie.convert(SVG, "gif")
         with self.assertRaises(ie.ExportError):
             ie.fetch("javascript:alert(1)")
+        with self.assertRaises(ie.ExportError):
+            ie.fetch("file:///dev/zero")  # not a regular file: refused, not read
+        with self.assertRaises(ie.ExportError):
+            ie.fetch("file://otherhost/share/a.png")
 
     def test_fetch_data_and_file(self):
         url = "data:image/png;base64," + base64.b64encode(PNG).decode()

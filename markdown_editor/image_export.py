@@ -9,10 +9,14 @@ No GTK widgets are needed, so this module is unit-tested on its own.
 from __future__ import annotations
 
 import base64
+import gzip
 import io
 import math
+import os
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import gi
 
@@ -39,14 +43,37 @@ class ExportError(Exception):
     """A picture that cannot be read or converted; the message is for the user."""
 
 
+class _WebRedirects(urllib.request.HTTPRedirectHandler):
+    """Web addresses may only redirect to other web addresses."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(newurl, code, "redirect to a non-web address", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_WebRedirects)
+
+
 def fetch(url: str) -> bytes:
     """Read an image the document refers to (local file, data: or web address)."""
-    scheme = urlsplit(url).scheme.lower()
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
     if scheme not in FETCH_SCHEMES:
         raise ExportError(f"Unsupported address: {url[:80]}")
     try:
-        with urllib.request.urlopen(url, timeout=30) as r:
-            data = r.read(MAX_BYTES + 1)
+        if scheme == "file":
+            if parts.netloc not in ("", "localhost"):
+                raise ExportError("Images on other computers cannot be exported")
+            path = url2pathname(parts.path)
+            # Regular files only: a pipe or device would block the export.
+            if not os.path.isfile(path):
+                raise ExportError(f"Not a file: {path}")
+            with open(path, "rb") as f:
+                data = f.read(MAX_BYTES + 1)
+        else:
+            with _opener.open(url, timeout=30) as r:
+                data = r.read(MAX_BYTES + 1)
     except (OSError, ValueError) as exc:
         raise ExportError(f"Could not read the image: {exc}") from exc
     if len(data) > MAX_BYTES:
@@ -55,16 +82,32 @@ def fetch(url: str) -> bytes:
 
 
 def is_svg(data: bytes) -> bool:
-    head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    # Comments and a doctype may come before the root element.
+    head = data[:65536].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
     return head.startswith(b"<") and b"<svg" in head
+
+
+def _gunzip(data: bytes) -> bytes:
+    """A compressed SVG (.svgz) unpacked; other data unchanged."""
+    if data[:2] != b"\x1f\x8b":
+        return data
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as f:
+            out = f.read(MAX_BYTES + 1)
+    except (OSError, EOFError):
+        return data
+    return out if len(out) <= MAX_BYTES and is_svg(out) else data
 
 
 def convert(data: bytes, fmt: str) -> bytes:
     """``data`` (SVG markup or a raster image) as ``fmt`` (svg, png or pdf)."""
     if fmt not in FORMATS:
         raise ExportError(f"Unknown format: {fmt}")
+    data = _gunzip(data)
     if is_svg(data):
         if fmt == "svg":
+            if data.startswith(b"\xef\xbb\xbf"):
+                data = data[3:]
             return data if data.lstrip().startswith(b"<?xml") else b'<?xml version="1.0" encoding="UTF-8"?>\n' + data
         return _svg_to_png(data) if fmt == "png" else _svg_to_pdf(data)
     pixbuf, mime = _load_raster(data)

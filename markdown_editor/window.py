@@ -6,6 +6,7 @@ import html
 import json
 import os
 import subprocess
+import tempfile
 import threading
 from gettext import gettext as _
 from pathlib import Path
@@ -971,8 +972,9 @@ class Window(Adw.ApplicationWindow):
     def export_image(self, page: DocumentPage, request: dict) -> None:
         """Save a picture from the preview's lightbox (asks for the file)."""
         fmt = request.get("format")
-        if fmt not in self.EXPORT_FORMATS:
-            return
+        if fmt not in self.EXPORT_FORMATS or getattr(self, "_exporting_image", False):
+            return  # one export dialog at a time (double clicks on a button)
+        self._exporting_image = True
         label, mime = self.EXPORT_FORMATS[fmt]
         name = "".join(c for c in str(request.get("name") or "") if c.isalnum() or c in "-_ .").strip(" .")[:60] or "image"
         if request.get("kind") != "image":
@@ -990,6 +992,7 @@ class Window(Adw.ApplicationWindow):
         dialog.set_default_filter(flt)
 
         def done(d, res):
+            self._exporting_image = False
             try:
                 file = d.save_finish(res)
             except GLib.Error:
@@ -1006,30 +1009,44 @@ class Window(Adw.ApplicationWindow):
 
         def work():
             error = None
+            tmp = None
             try:
                 if path is None:
                     raise image_export.ExportError(_("Only local files can be written"))
                 svg = request.get("svg")
-                data = svg.encode("utf-8") if isinstance(svg, str) else image_export.fetch(str(request.get("src", "")))
+                data = svg.encode("utf-8", "replace") if isinstance(svg, str) else image_export.fetch(str(request.get("src", "")))
                 out = image_export.convert(data, fmt)
-                tmp = Path(path + ".part")
-                tmp.write_bytes(out)
+                # A new temporary file next to the target, renamed over it when complete.
+                fd, tmp = tempfile.mkstemp(prefix=".export-", suffix=".part", dir=os.path.dirname(path) or ".")
+                with os.fdopen(fd, "wb") as f:
+                    f.write(out)
                 os.replace(tmp, path)
+                tmp = None
             except image_export.ExportError as exc:
                 error = str(exc)
             except OSError as exc:
                 error = exc.strerror or str(exc)
+            except Exception as exc:  # cairo, GLib or memory errors: report, never die silently
+                error = str(exc) or type(exc).__name__
+            finally:
+                if tmp is not None:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
             GLib.idle_add(finish, error)
 
         def finish(error):
+            if on_done:
+                on_done(error)
+            if not self.get_visible():
+                return GLib.SOURCE_REMOVE  # the window was closed meanwhile
             if error:
                 self.toast(_("Export failed: %s") % error)
             else:
                 toast = Adw.Toast(title=GLib.markup_escape_text(_("Exported “%s”") % file.get_basename()), button_label=_("_Open"))
                 toast.connect("button-clicked", lambda *_: Gtk.FileLauncher.new(file).launch(self, None, None))
                 self.toast_overlay.add_toast(toast)
-            if on_done:
-                on_done(error)
             return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, name="export-image", daemon=True).start()

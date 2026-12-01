@@ -424,6 +424,21 @@ class Driver:
         check("document behind does not scroll", r.get("y0") == r.get("y1"), box["v"])
         check("escape closes the lightbox", r.get("closed") is True, box["v"])
 
+        # A double-click beside the picture zooms; a single click there closes.
+        self.js(pics, """(() => { GME.openLightbox(document.querySelector('#content img'));
+          const box = document.querySelector('.lightbox');
+          const C = (t, n) => box.dispatchEvent(new MouseEvent(t, {bubbles: true, detail: n, clientX: 4, clientY: 4}));
+          C('click', 1); C('click', 2); C('dblclick', 2); return 1; })()""")
+        yield 0.6
+        box = self.js(pics, "String(!!document.querySelector('.lightbox'))")
+        yield lambda: "v" in box
+        check("double-click beside the picture keeps the lightbox", box["v"] == "true", box["v"])
+        self.js(pics, "document.querySelector('.lightbox').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1, clientX: 4, clientY: 4})); 1")
+        yield 0.6
+        box = self.js(pics, "String(!document.querySelector('.lightbox'))")
+        yield lambda: "v" in box
+        check("click beside the picture closes the lightbox", box["v"] == "true", box["v"])
+
         requests = []
         pics.preview.connect("export-image", lambda _p, req: requests.append(json.loads(req)))
         self.js(pics, "GME.openLightbox(document.querySelector('#content .mermaid > svg')); GME.exportLightbox('pdf'); 1")
@@ -447,13 +462,15 @@ class Driver:
         win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
         yield lambda: "err" in out
         check("image exports as PNG", out["err"] is None and target.read_bytes().startswith(b"\x89PNG"), str(out["err"]))
-        box = self.js(pics, """(() => { GME.closeLightbox();
+        self.js(pics, "GME.closeLightbox(); 1")
+        yield 0.6  # clicks right after closing belong to the closing gesture
+        box = self.js(pics, """(() => {
           const rect = document.querySelector('#content svg[viewBox="0 0 160 80"] rect');
           rect.dispatchEvent(new MouseEvent('click', {bubbles: true}));
           const st = GME.lightboxState(); GME.exportLightbox('svg'); return JSON.stringify(st); })()""")
         yield lambda: "v" in box and len(requests) > 2
         st = json.loads(box["v"]) if box["v"].startswith("{") else {}
-        check("inline graphic opens in the lightbox", st.get("kind") == "svg" and st.get("w") == 160 and st.get("h") == 80, box["v"])
+        check("inline graphic opens in the lightbox", st.get("kind") == "svg" and st.get("name") == "graphic-1" and st.get("w") == 160 and st.get("h") == 80, box["v"])
         check("inline graphic exports as SVG", requests[-1].get("svg", "").startswith("<svg") and 'width="160"' in requests[-1].get("svg", ""), requests[-1].get("svg", "")[:120])
         self.js(pics, "GME.closeLightbox(); 1")
         pics.buffer.set_modified(False)
