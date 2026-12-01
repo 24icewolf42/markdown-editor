@@ -16,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Unit tests
@@ -49,13 +49,13 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build AppImage
         run: |
           sudo apt-get install -y --no-install-recommends zsync
           packaging/appimage/build.sh
           test -s dist/*.AppImage.zsync
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage
           path: |
@@ -70,7 +70,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Bundle name
         id: name
         run: echo "bundle=markdown-editor-$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' markdown_editor/__init__.py)-x86_64.flatpak" >> "$GITHUB_OUTPUT"
@@ -95,14 +95,21 @@ jobs:
           lint() { flatpak run --filesystem="$work" --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
           lint manifest flathub/io.github._24icewolf42.markdown-editor.yml
           lint appstream data/io.github._24icewolf42.markdown-editor.metainfo.xml
-      # Builds the pushed commit as Flathub's builders would, Node.js bundle included.
-      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+      # flatpak-builder's download and module cache (libspelling, npm packages).
+      - uses: actions/cache@v5
         with:
-          manifest-path: build/flathub/io.github._24icewolf42.markdown-editor.yml
-          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}
-          branch: stable
-          build-bundle: false
-          upload-artifact: false
+          path: .flatpak-builder
+          key: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}-${{ github.sha }}
+          restore-keys: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}-
+      # Builds the pushed commit as Flathub's builders would, Node.js bundle
+      # included. (flathub-infra/flatpak-github-actions, used before, is
+      # archived and still on Node.js 20.)
+      - name: Build
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --repo=repo --disable-rofiles-fuse --install-deps-from=flathub --force-clean \
+            --default-branch=stable --arch=x86_64 \
+            build-dir build/flathub/io.github._24icewolf42.markdown-editor.yml
       # Unsigned: a bundle naming the signed Innovyria repository would need
       # signed commits to install. innovyria/flatpak imports this bundle, signs
       # it and offers a self-updating bundle of its own.
@@ -111,7 +118,7 @@ jobs:
           mkdir -p dist
           flatpak build-bundle repo "dist/${{ steps.name.outputs.bundle }}" io.github._24icewolf42.markdown-editor stable \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: flatpak
           path: dist/*.flatpak
@@ -124,8 +131,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
