@@ -49,15 +49,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>The editor with the live preview</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.4.2/docs/screenshot-light.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-light.png</image>
     </screenshot>
     <screenshot>
       <caption>Dark style</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.4.2/docs/screenshot-dark.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-dark.png</image>
     </screenshot>
     <screenshot>
       <caption>A Marp slide deck</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.4.2/docs/screenshot-marp.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-marp.png</image>
     </screenshot>
   </screenshots>
   <keywords>
@@ -68,6 +68,15 @@
     <keyword>slides</keyword>
   </keywords>
   <releases>
+    <release version="0.5.0" date="2026-12-01">
+      <description>
+        <p>Pictures open in a lightbox where they can be zoomed, moved and exported.</p>
+        <ul>
+          <li>Images, Mermaid diagrams and inline SVG graphics open above the document: the wheel zooms around the pointer, dragging moves, and the document behind stays still.</li>
+          <li>Export as SVG, PNG or PDF. Diagrams are drawn with text labels in the light theme, so the files open in any SVG editor; PDF stays vector.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-11-06">
       <description>
         <p>Updates without visiting GitHub.</p>
