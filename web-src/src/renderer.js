@@ -1286,10 +1286,8 @@ document.addEventListener("click", (ev) => {
     }
     return;
   }
-  const zoomable = ev.target.closest("#content img, #content .mermaid svg");
-  if (zoomable && !ev.target.closest(".lightbox")) {
-    openLightbox(zoomable);
-  }
+  const zoomable = zoomTarget(target);
+  if (zoomable) openLightbox(zoomable);
 });
 
 document.addEventListener("dblclick", (ev) => {
@@ -1298,31 +1296,332 @@ document.addEventListener("dblclick", (ev) => {
   if (el && !target.closest(".carousel-slide")) post({ type: "reveal", line: absoluteLine(el) });
 });
 
+// --------------------------------------------------------------------------
+// Lightbox: an image, diagram or graphic opens above the document. The wheel
+// zooms around the pointer and dragging moves it, independent of the document
+// behind; keys and the toolbar do the same. The toolbar exports the picture as
+// SVG, PNG or PDF: the page sends the SVG markup or the image address, and the
+// host converts and saves it.
+
+const LB_MIN = 0.05;
+const LB_MAX = 40;
+let lightbox = null;
+
+const LB_TOOLBAR = `
+<button type="button" data-act="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+<button type="button" data-act="fit" class="lb-zoom" title="Fit to window (0)" aria-label="Fit to window">100%</button>
+<button type="button" data-act="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+<button type="button" data-act="actual" title="Original size (1)">1:1</button>
+<span class="lb-sep"></span>
+<span class="lb-label">Export</span>
+<button type="button" data-act="export" data-format="svg" title="Export as SVG">SVG</button>
+<button type="button" data-act="export" data-format="png" title="Export as PNG">PNG</button>
+<button type="button" data-act="export" data-format="pdf" title="Export as PDF">PDF</button>
+<span class="lb-sep"></span>
+<button type="button" data-act="close" title="Close (Esc)" aria-label="Close">✕</button>`;
+
+// Whether `el` is document content (also inside a slide deck's shadow root).
+function inDocument(el) {
+  if (!el) return false;
+  if (el.closest("#content")) return true;
+  const root = el.getRootNode();
+  return root !== document && !!root.host && !!root.host.closest("#content");
+}
+
+// The picture a click opens in the lightbox, or null.
+function zoomTarget(target) {
+  if (!target || target.closest(".lightbox, .katex, .markdown-alert-title, .heading-anchor, .code-copy, .carousel-controls")) {
+    return null;
+  }
+  const img = target.closest("img");
+  if (img) return inDocument(img) ? img : null;
+  const diagram = target.closest(".mermaid");
+  if (diagram) return inDocument(diagram) ? diagram.querySelector(":scope > svg") : null;
+  let svg = target.closest("svg");
+  if (!svg) return null;
+  // The outermost SVG: a click on a shape opens the whole graphic.
+  for (let up = svg.parentElement && svg.parentElement.closest("svg"); up; up = up.parentElement && up.parentElement.closest("svg")) {
+    svg = up;
+  }
+  if (svg.hasAttribute("data-marpit-svg") || !inDocument(svg)) return null; // a slide, not a graphic
+  return svg;
+}
+
+function lightboxSize(el, kind) {
+  const r = el.getBoundingClientRect();
+  if (kind === "image") {
+    const w = el.naturalWidth || r.width || 300;
+    const h = el.naturalHeight || r.height || 150;
+    return [w, h];
+  }
+  const vb = el.viewBox && el.viewBox.baseVal;
+  const hasVb = vb && vb.width > 0 && vb.height > 0;
+  // Diagrams at their drawing size; other graphics as large as they appear.
+  if (kind === "diagram" && hasVb) return [vb.width, vb.height];
+  if (r.width > 0 && r.height > 0) return [r.width, r.height];
+  return hasVb ? [vb.width, vb.height] : [300, 150];
+}
+
+function lightboxName(el, kind) {
+  if (kind === "image") {
+    const src = el.currentSrc || el.src || "";
+    if (src.startsWith("data:")) return "image";
+    let base = "";
+    try {
+      base = decodeURIComponent(new URL(src).pathname.split("/").pop() || "");
+    } catch (e) {
+      base = "";
+    }
+    return base.replace(/\.[A-Za-z0-9]{1,5}$/, "") || "image";
+  }
+  const sel = kind === "diagram" ? "#content .mermaid" : "#content svg";
+  const own = kind === "diagram" ? el.closest(".mermaid") : el;
+  const list = [...document.querySelectorAll(sel)].filter((x) => kind === "diagram" || !x.parentElement.closest("svg"));
+  const i = list.indexOf(own);
+  return `${kind === "diagram" ? "diagram" : "graphic"}-${i >= 0 ? i + 1 : 1}`;
+}
+
 function openLightbox(el) {
+  closeLightbox();
+  const kind = el.tagName === "IMG" ? "image" : el.closest(".mermaid") ? "diagram" : "svg";
+  const [w, h] = lightboxSize(el, kind);
   const box = document.createElement("div");
   box.className = "lightbox";
-  const inner = el.tagName === "IMG" ? el.cloneNode() : el.closest(".mermaid").cloneNode(true);
-  inner.removeAttribute("width");
-  inner.removeAttribute("height");
-  box.appendChild(inner);
-  let scale = 1;
-  box.addEventListener("wheel", (ev) => {
-    if (!ev.ctrlKey) return;
-    ev.preventDefault();
-    scale = Math.min(8, Math.max(0.2, scale * (ev.deltaY < 0 ? 1.1 : 0.9)));
-    inner.style.transform = `scale(${scale})`;
-  });
-  box.addEventListener("click", () => box.remove());
-  document.addEventListener(
-    "keydown",
-    function esc(ev) {
-      if (ev.key === "Escape") {
-        box.remove();
-        document.removeEventListener("keydown", esc);
-      }
-    },
-  );
+  box.tabIndex = -1;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  const item = document.createElement("div");
+  item.className = "lb-item";
+  let pic;
+  if (kind === "image") {
+    pic = document.createElement("img");
+    pic.src = el.currentSrc || el.src;
+    pic.alt = el.alt || "";
+    pic.draggable = false;
+  } else {
+    pic = el.cloneNode(true);
+    if (!pic.getAttribute("viewBox")) pic.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  }
+  item.appendChild(pic);
+  const toolbar = document.createElement("div");
+  toolbar.className = "lb-toolbar";
+  toolbar.innerHTML = LB_TOOLBAR;
+  box.append(item, toolbar);
   document.body.appendChild(box);
+  document.documentElement.classList.add("lightbox-open");
+
+  const lb = {
+    box, item, toolbar, el, kind, w, h,
+    s: 1, x: 0, y: 0, fitted: true, drag: null, dragged: false,
+    name: lightboxName(el, kind),
+    src: kind === "image" ? el.currentSrc || el.src : null,
+    source: kind === "diagram" ? el.closest(".mermaid").parentElement.querySelector(".mermaid-source")?.textContent ?? null : null,
+    focus: document.activeElement,
+  };
+  lightbox = lb;
+  lb.onKey = (ev) => lightboxKey(ev);
+  lb.onResize = () => lb.fitted && lightboxFit();
+  document.addEventListener("keydown", lb.onKey, true);
+  window.addEventListener("resize", lb.onResize);
+
+  box.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1;
+    lightboxZoomAt(Math.exp(-ev.deltaY * unit * 0.0018), ev.clientX, ev.clientY);
+  }, { passive: false });
+  box.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || toolbar.contains(ev.target)) return;
+    lb.drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, x: lb.x, y: lb.y, moved: false };
+    try {
+      box.setPointerCapture(ev.pointerId);
+    } catch (e) {
+      /* synthetic events have no active pointer */
+    }
+    box.classList.add("dragging");
+  });
+  box.addEventListener("pointermove", (ev) => {
+    const d = lb.drag;
+    if (!d || d.id !== ev.pointerId) return;
+    const dx = ev.clientX - d.sx;
+    const dy = ev.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 3) return;
+    d.moved = true;
+    lb.x = d.x + dx;
+    lb.y = d.y + dy;
+    lb.fitted = false;
+    lightboxApply();
+  });
+  const endDrag = (ev) => {
+    const d = lb.drag;
+    if (!d || d.id !== ev.pointerId) return;
+    lb.dragged = d.moved;
+    lb.drag = null;
+    box.classList.remove("dragging");
+  };
+  box.addEventListener("pointerup", endDrag);
+  box.addEventListener("pointercancel", endDrag);
+  box.addEventListener("click", (ev) => {
+    // The document's own click handling (links, tasks) does not apply here.
+    ev.stopPropagation();
+    ev.preventDefault();
+    const button = ev.target.closest("button");
+    const dragged = lb.dragged;
+    lb.dragged = false;
+    if (button && toolbar.contains(button)) lightboxAction(button.dataset.act, button.dataset.format);
+    else if (!dragged && !toolbar.contains(ev.target) && !item.contains(ev.target)) closeLightbox();
+  });
+  box.addEventListener("dblclick", (ev) => {
+    ev.stopPropagation();
+    if (toolbar.contains(ev.target)) return;
+    if (lb.fitted) lightboxZoomAt(2.5, ev.clientX, ev.clientY);
+    else lightboxFit();
+  });
+  lightboxFit();
+  box.focus({ preventScroll: true });
+}
+
+function closeLightbox() {
+  const lb = lightbox;
+  if (!lb) return;
+  lightbox = null;
+  document.removeEventListener("keydown", lb.onKey, true);
+  window.removeEventListener("resize", lb.onResize);
+  lb.box.remove();
+  document.documentElement.classList.remove("lightbox-open");
+  if (lb.focus && lb.focus.focus) lb.focus.focus({ preventScroll: true });
+}
+
+function lightboxApply() {
+  const lb = lightbox;
+  // Sized rather than CSS-scaled, so SVG stays sharp at every zoom level.
+  lb.item.style.width = `${lb.w * lb.s}px`;
+  lb.item.style.height = `${lb.h * lb.s}px`;
+  lb.item.style.transform = `translate(${lb.x}px, ${lb.y}px)`;
+  lb.item.classList.toggle("pixelated", lb.kind === "image" && lb.s >= 4);
+  lb.toolbar.querySelector(".lb-zoom").textContent = `${Math.round(lb.s * 100)}%`;
+}
+
+function lightboxFit() {
+  const lb = lightbox;
+  const vw = lb.box.clientWidth || window.innerWidth;
+  const vh = lb.box.clientHeight || window.innerHeight;
+  const bar = lb.toolbar.offsetHeight + 32;
+  const aw = Math.max(40, vw - 64);
+  const ah = Math.max(40, vh - 48 - bar);
+  // Images are not enlarged past their pixels; small diagrams up to 2x.
+  const cap = lb.kind === "image" ? 1 : 2;
+  lb.s = Math.max(LB_MIN, Math.min(aw / lb.w, ah / lb.h, cap));
+  lb.x = (vw - lb.w * lb.s) / 2;
+  lb.y = 24 + (ah - lb.h * lb.s) / 2;
+  lb.fitted = true;
+  lightboxApply();
+}
+
+function lightboxZoomAt(factor, px, py) {
+  const lb = lightbox;
+  const s = Math.min(LB_MAX, Math.max(LB_MIN, lb.s * factor));
+  if (s === lb.s) return;
+  lb.x = px - ((px - lb.x) * s) / lb.s;
+  lb.y = py - ((py - lb.y) * s) / lb.s;
+  lb.s = s;
+  lb.fitted = false;
+  lightboxApply();
+}
+
+function lightboxCenter() {
+  return [(lightbox.box.clientWidth || window.innerWidth) / 2, (lightbox.box.clientHeight || window.innerHeight) / 2];
+}
+
+function lightboxAction(act, format) {
+  const [cx, cy] = lightboxCenter();
+  if (act === "zoom-in") lightboxZoomAt(1.25, cx, cy);
+  else if (act === "zoom-out") lightboxZoomAt(0.8, cx, cy);
+  else if (act === "fit") lightboxFit();
+  else if (act === "actual") lightboxZoomAt(1 / lightbox.s, cx, cy);
+  else if (act === "export") exportLightbox(format);
+  else if (act === "close") closeLightbox();
+}
+
+function lightboxKey(ev) {
+  if (!lightbox || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  const pan = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[ev.key];
+  if (ev.key === "Escape") closeLightbox();
+  else if (ev.key === "+" || ev.key === "=") lightboxAction("zoom-in");
+  else if (ev.key === "-" || ev.key === "_") lightboxAction("zoom-out");
+  else if (ev.key === "0") lightboxAction("fit");
+  else if (ev.key === "1") lightboxAction("actual");
+  else if (pan) {
+    lightbox.x += pan[0];
+    lightbox.y += pan[1];
+    lightbox.fitted = false;
+    lightboxApply();
+  } else if (![" ", "PageUp", "PageDown", "Home", "End"].includes(ev.key)) return;
+  // Handled here, and keys that would scroll the document stay put.
+  ev.preventDefault();
+  ev.stopPropagation();
+}
+
+// An SVG element or markup as a standalone file: explicit size, no CSS limits.
+function standaloneSvg(svg, w, h) {
+  const root = typeof svg === "string"
+    ? new DOMParser().parseFromString(svg, "image/svg+xml").documentElement
+    : svg.cloneNode(true);
+  if (!root || root.localName !== "svg") throw new Error("not an SVG document");
+  const vb = root.viewBox && root.viewBox.baseVal;
+  if (!(w > 0 && h > 0)) {
+    if (vb && vb.width > 0 && vb.height > 0) [w, h] = [vb.width, vb.height];
+    else [w, h] = [300, 150];
+  }
+  if (!root.getAttribute("viewBox")) root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  root.setAttribute("width", String(Math.round(w * 100) / 100));
+  root.setAttribute("height", String(Math.round(h * 100) / 100));
+  if (root.style) {
+    root.style.removeProperty("max-width");
+    root.style.removeProperty("max-height");
+    if (!root.getAttribute("style")) root.removeAttribute("style");
+  }
+  return new XMLSerializer().serializeToString(root);
+}
+
+// A Mermaid diagram drawn again for export: labels as SVG text instead of
+// HTML (which only browsers render), the preview's font, and the light theme
+// unless the diagram picks its own.
+async function portableDiagram(source) {
+  const mermaid = await loadMermaid();
+  const font = getComputedStyle(document.body).fontFamily.replace(/["']/g, "");
+  const cfg = { htmlLabels: false, flowchart: { htmlLabels: false }, fontFamily: font };
+  if (!/\btheme\b["']?\s*:/.test(source)) cfg.theme = "default";
+  const id = `mermaid-export-${++state.mermaidSeq}`;
+  try {
+    const { svg } = await mermaid.render(id, `${source}\n%%{init: ${JSON.stringify(cfg)}}%%\n`);
+    // Words of a label are separate <tspan>s with leading spaces, which
+    // librsvg (and so PNG and PDF export) drops unless whitespace is kept.
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    for (const t of doc.querySelectorAll("text")) t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+    return standaloneSvg(new XMLSerializer().serializeToString(doc.documentElement));
+  } finally {
+    document.getElementById(id)?.remove();
+    document.getElementById("d" + id)?.remove();
+  }
+}
+
+async function exportLightbox(format) {
+  const lb = lightbox;
+  if (!lb) return;
+  const msg = { type: "export-image", format, kind: lb.kind, name: lb.name };
+  if (lb.kind === "image") {
+    post({ ...msg, src: lb.src });
+    return;
+  }
+  let svg = null;
+  if (lb.kind === "diagram" && lb.source !== null) {
+    try {
+      svg = await portableDiagram(lb.source);
+    } catch (e) {
+      console.warn("diagram export falls back to the preview drawing:", e);
+    }
+  }
+  post({ ...msg, svg: svg || standaloneSvg(lb.el, lb.w, lb.h) });
 }
 
 // --------------------------------------------------------------------------
@@ -1391,6 +1690,10 @@ window.GME = {
   scrollToAnchor,
   exportHtml,
   lineForTop,
+  openLightbox: (el) => openLightbox(el),
+  closeLightbox,
+  lightboxState: () => lightbox && { s: lightbox.s, x: lightbox.x, y: lightbox.y, w: lightbox.w, h: lightbox.h, kind: lightbox.kind, name: lightbox.name, fitted: lightbox.fitted },
+  exportLightbox,
   source: () => state.lastSource,
 };
 post({ type: "ready" });

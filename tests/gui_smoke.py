@@ -386,6 +386,81 @@ class Driver:
         yield 0.3
         win.tab_view.set_selected_page(win.tab_view.get_page(page))
 
+        # Lightbox: zoom, move, export -------------------------------------
+        pics = win.open_file(Gio.File.new_for_path(str(docs / "pictures.md")))
+        yield lambda: not pics.props.loading and pics.preview is not None and pics.preview._ready
+        drawn = {}
+        pics.preview.connect("diagrams-complete", lambda *_: drawn.setdefault("ok", True))
+        pics.preview.render_all_diagrams()
+        yield lambda: "ok" in drawn
+        yield 0.5
+        lb_js = """(() => {
+          const svg = document.querySelector('#content .mermaid > svg');
+          window.scrollTo(0, 40);
+          const y0 = window.scrollY;
+          svg.dispatchEvent(new MouseEvent('click', {bubbles: true, clientX: 10, clientY: 10}));
+          const box = document.querySelector('.lightbox');
+          const a = GME.lightboxState();
+          box.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, deltaY: -400, clientX: 200, clientY: 150}));
+          const b = GME.lightboxState();
+          const P = (t, x, y) => box.dispatchEvent(new PointerEvent(t, {bubbles: true, pointerId: 7, button: 0, clientX: x, clientY: y}));
+          P('pointerdown', 300, 200); P('pointermove', 340, 230); P('pointerup', 340, 230);
+          box.dispatchEvent(new MouseEvent('click', {bubbles: true, clientX: 340, clientY: 230}));
+          const c = GME.lightboxState();
+          const stillOpen = !!document.querySelector('.lightbox');
+          const y1 = window.scrollY;
+          document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+          return JSON.stringify({a, b, c, stillOpen, y0, y1, closed: !document.querySelector('.lightbox')});
+        })()"""
+        box = self.js(pics, lb_js)
+        yield lambda: "v" in box
+        r = json.loads(box["v"]) if box["v"].startswith("{") else {}
+        a_, b_, c_ = r.get("a") or {}, r.get("b") or {}, r.get("c") or {}
+        check("diagram opens in the lightbox", a_.get("kind") == "diagram" and a_.get("fitted") is True, box["v"])
+        check("wheel zooms the picture", b_.get("s", 0) > a_.get("s", 1) * 1.5, box["v"])
+        check("wheel zooms around the pointer", abs((200 - b_.get("x", 0)) / b_.get("s", 1) - (200 - a_.get("x", 0)) / a_.get("s", 1)) < 0.5, box["v"])
+        check("dragging moves the picture", abs(c_.get("x", 0) - b_.get("x", 0) - 40) < 0.5 and abs(c_.get("y", 0) - b_.get("y", 0) - 30) < 0.5, box["v"])
+        check("click after a drag keeps the lightbox open", r.get("stillOpen") is True, box["v"])
+        check("document behind does not scroll", r.get("y0") == r.get("y1"), box["v"])
+        check("escape closes the lightbox", r.get("closed") is True, box["v"])
+
+        requests = []
+        pics.preview.connect("export-image", lambda _p, req: requests.append(json.loads(req)))
+        self.js(pics, "GME.openLightbox(document.querySelector('#content .mermaid > svg')); GME.exportLightbox('pdf'); 1")
+        yield lambda: requests
+        req = requests[-1]
+        svg = req.get("svg", "")
+        check("diagram export names the diagram", req.get("name") == "diagram-1" and req.get("kind") == "diagram", str({k: v for k, v in req.items() if k != "svg"}))
+        check("diagram export draws labels as SVG text", "<foreignObject" not in svg and "<text" in svg and "Lightbox" in svg, svg[:200])
+        out = {}
+        target = tmp / "export-diagram.pdf"
+        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
+        yield lambda: "err" in out
+        check("diagram exports as PDF", out["err"] is None and target.read_bytes().startswith(b"%PDF"), str(out["err"]))
+        self.shot("03c-lightbox")
+        self.js(pics, "GME.closeLightbox(); GME.openLightbox(document.querySelector('#content img')); GME.exportLightbox('png'); 1")
+        yield lambda: len(requests) > 1
+        req = requests[-1]
+        check("image export sends the image address", req.get("kind") == "image" and req.get("src", "").startswith("file:") and req.get("name") == "picture", str(req))
+        out = {}
+        target = tmp / "export-image.png"
+        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
+        yield lambda: "err" in out
+        check("image exports as PNG", out["err"] is None and target.read_bytes().startswith(b"\x89PNG"), str(out["err"]))
+        box = self.js(pics, """(() => { GME.closeLightbox();
+          const rect = document.querySelector('#content svg[viewBox="0 0 160 80"] rect');
+          rect.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+          const st = GME.lightboxState(); GME.exportLightbox('svg'); return JSON.stringify(st); })()""")
+        yield lambda: "v" in box and len(requests) > 2
+        st = json.loads(box["v"]) if box["v"].startswith("{") else {}
+        check("inline graphic opens in the lightbox", st.get("kind") == "svg" and st.get("w") == 160 and st.get("h") == 80, box["v"])
+        check("inline graphic exports as SVG", requests[-1].get("svg", "").startswith("<svg") and 'width="160"' in requests[-1].get("svg", ""), requests[-1].get("svg", "")[:120])
+        self.js(pics, "GME.closeLightbox(); 1")
+        pics.buffer.set_modified(False)
+        win.tab_view.close_page(win.tab_view.get_page(pics))
+        yield 0.3
+        win.tab_view.set_selected_page(win.tab_view.get_page(page))
+
         # Close with unsaved changes asks -----------------------------------
         page.buffer.insert(page.buffer.get_end_iter(), "unsaved")
         n = win.tab_view.get_n_pages()

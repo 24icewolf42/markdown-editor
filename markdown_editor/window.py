@@ -6,12 +6,14 @@ import html
 import json
 import os
 import subprocess
+import threading
 from gettext import gettext as _
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
+from . import image_export
 from .document import MARKDOWN_SUFFIXES, DocumentPage
 from .preview import VENDOR_DIR, WEB_DIR, katex_cdn_css
 from .settings import Settings
@@ -505,6 +507,7 @@ class Window(Adw.ApplicationWindow):
         page.bind_property("loading", tp, "loading", GObject.BindingFlags.SYNC_CREATE)
         page.connect("open-link", self._on_open_link)
         page.connect("toast", lambda _p, msg: self.toast(msg))
+        page.connect("export-image", lambda p, request: self.export_image(p, json.loads(request)))
         update_title()
         if select:
             self.tab_view.set_selected_page(tp)
@@ -958,6 +961,78 @@ class Window(Adw.ApplicationWindow):
             dialog.save(self, None, done)
 
         self._with_rendered_preview(page, lambda pv: pv.get_html(got_html))
+
+    EXPORT_FORMATS = {
+        "svg": (_("SVG Image"), "image/svg+xml"),
+        "png": (_("PNG Image"), "image/png"),
+        "pdf": (_("PDF Document"), "application/pdf"),
+    }
+
+    def export_image(self, page: DocumentPage, request: dict) -> None:
+        """Save a picture from the preview's lightbox (asks for the file)."""
+        fmt = request.get("format")
+        if fmt not in self.EXPORT_FORMATS:
+            return
+        label, mime = self.EXPORT_FORMATS[fmt]
+        name = "".join(c for c in str(request.get("name") or "") if c.isalnum() or c in "-_ .").strip(" .")[:60] or "image"
+        if request.get("kind") != "image":
+            # Diagrams and graphics are named after the document.
+            stem = page.path.stem if page.path else self._suggest_name(page)[:-3]
+            name = f"{stem}-{name}"
+        dialog = Gtk.FileDialog(title=_("Export Image"), initial_name=f"{name}.{fmt}")
+        if page.directory:
+            dialog.set_initial_folder(Gio.File.new_for_path(str(page.directory)))
+        flt = Gtk.FileFilter(name=label)
+        flt.add_mime_type(mime)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(flt)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(flt)
+
+        def done(d, res):
+            try:
+                file = d.save_finish(res)
+            except GLib.Error:
+                return
+            self.export_image_to(request, file)
+
+        dialog.save(self, None, done)
+
+    def export_image_to(self, request: dict, file: Gio.File, on_done=None) -> None:
+        """Convert and write in a worker thread; a toast reports the outcome.
+        ``on_done(error_or_None)`` runs on the main loop afterwards (tests)."""
+        fmt = request.get("format")
+        path = file.get_path()
+
+        def work():
+            error = None
+            try:
+                if path is None:
+                    raise image_export.ExportError(_("Only local files can be written"))
+                svg = request.get("svg")
+                data = svg.encode("utf-8") if isinstance(svg, str) else image_export.fetch(str(request.get("src", "")))
+                out = image_export.convert(data, fmt)
+                tmp = Path(path + ".part")
+                tmp.write_bytes(out)
+                os.replace(tmp, path)
+            except image_export.ExportError as exc:
+                error = str(exc)
+            except OSError as exc:
+                error = exc.strerror or str(exc)
+            GLib.idle_add(finish, error)
+
+        def finish(error):
+            if error:
+                self.toast(_("Export failed: %s") % error)
+            else:
+                toast = Adw.Toast(title=GLib.markup_escape_text(_("Exported “%s”") % file.get_basename()), button_label=_("_Open"))
+                toast.connect("button-clicked", lambda *_: Gtk.FileLauncher.new(file).launch(self, None, None))
+                self.toast_overlay.add_toast(toast)
+            if on_done:
+                on_done(error)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, name="export-image", daemon=True).start()
 
     @staticmethod
     def _standalone_html(page: DocumentPage, body: str) -> str:

@@ -58,7 +58,14 @@ WebKitGTK.
   - Hugo-style links resolve against the repository: `/services/Foo/`, `../foo`, `_index.md` and
     `index.md`.
   - Other files open in the default application, and web links open in the browser.
-- Clicking an image or a diagram opens it in a lightbox; Ctrl+scroll zooms it.
+- Clicking an image, a diagram or an inline SVG graphic opens it in a lightbox above the document:
+  - The wheel (or a touchpad pinch) zooms around the pointer and dragging moves the picture; the
+    document behind stays where it is. Double-click zooms in, or back to fit.
+  - Keys: `+` and `-` zoom, `0` fits, `1` shows the original size, the arrow keys move, Esc closes.
+  - **Export** saves the picture as SVG, PNG or PDF. Mermaid diagrams are drawn again for export,
+    with their labels as SVG text and in the light theme unless the diagram sets its own, so the
+    files open in any SVG editor and print well. PNG is rendered at twice the size; PDF stays
+    vector. Images keep their pixels (an SVG export of a photo embeds it).
 - Print, or print to PDF (Ctrl+P), and export to a self-contained HTML file.
 
 ### Rendering support
@@ -194,6 +201,7 @@ markdown_editor/
   preferences.py                 preferences dialog
   settings.py                    JSON-backed settings (GObject properties)
   markdown_utils.py              headings/slugs, lists, tables, Marp detection (pure Python, unit-tested)
+  image_export.py                lightbox export: SVG, PNG and PDF via librsvg, GdkPixbuf and cairo
   data/language-specs/marp.lang  GtkSourceView highlighting for Marp decks
   web/preview.css                preview stylesheet (libadwaita palette, light/dark)
   web/vendor/                    built renderer bundle, Marp and Mermaid bundles, KaTeX, highlight.js themes
