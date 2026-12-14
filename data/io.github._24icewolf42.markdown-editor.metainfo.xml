@@ -49,15 +49,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>The editor with the live preview</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-light.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.1/docs/screenshot-light.png</image>
     </screenshot>
     <screenshot>
       <caption>Dark style</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-dark.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.1/docs/screenshot-dark.png</image>
     </screenshot>
     <screenshot>
       <caption>A Marp slide deck</caption>
-      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.0/docs/screenshot-marp.png</image>
+      <image>https://raw.githubusercontent.com/24icewolf42/markdown-editor/v0.5.1/docs/screenshot-marp.png</image>
     </screenshot>
   </screenshots>
   <keywords>
@@ -68,6 +68,17 @@
     <keyword>slides</keyword>
   </keywords>
   <releases>
+    <release version="0.5.1" date="2026-12-14">
+      <description>
+        <p>This patch fixes Markdown preview rendering.</p>
+        <ul>
+          <li>Mermaid diagrams and highlighted code now render when the language is specified in fence attributes.</li>
+          <li>Inline math handles double-escaped logical operators and roman text commands, and preserves underscores in identifiers with mixed escaping.</li>
+          <li>Empty YAML or TOML front matter no longer hides content before a later separator.</li>
+          <li>Reference links resolve across sections when their definitions appear in lists.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-01">
       <description>
         <p>Pictures open in a lightbox where they can be zoomed, moved and exported.</p>
