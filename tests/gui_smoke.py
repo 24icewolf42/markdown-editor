@@ -17,6 +17,7 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -119,6 +120,44 @@ class Driver:
             w.close()
 
     # ------------------------------------------------------------------
+
+    def check_exports(self, pics, requests):
+        win = self.win
+        self.js(pics, "GME.openLightbox(document.querySelector('#content .mermaid > svg')); GME.exportLightbox('pdf'); 1")
+        yield lambda: requests
+        req = requests[-1]
+        svg = req.get("svg", "")
+        check("diagram export names the diagram", req.get("name") == "diagram-1" and req.get("kind") == "diagram", str({k: v for k, v in req.items() if k != "svg"}))
+        check("diagram export draws labels as SVG text", "<foreignObject" not in svg and "<text" in svg and "Lightbox" in svg, svg[:200])
+        out = {}
+        target = tmp / "export-diagram.pdf"
+        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
+        yield lambda: "err" in out
+        check("diagram exports as PDF", out["err"] is None and target.read_bytes().startswith(b"%PDF"), str(out["err"]))
+        self.shot("03c-lightbox")
+        self.js(pics, "GME.closeLightbox(); GME.openLightbox(document.querySelector('#content img')); GME.exportLightbox('png'); 1")
+        yield lambda: len(requests) > 1
+        req = requests[-1]
+        check("image export sends the image address", req.get("kind") == "image" and req.get("src", "").startswith("file:") and req.get("name") == "picture", str(req))
+        out = {}
+        target = tmp / "export-image.png"
+        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
+        yield lambda: "err" in out
+        check("image exports as PNG", out["err"] is None and target.read_bytes().startswith(b"\x89PNG"), str(out["err"]))
+        umask = os.umask(0o022)
+        os.umask(umask)
+        check("exported file gets the normal file mode", (target.stat().st_mode & 0o777) == (0o666 & ~umask), oct(target.stat().st_mode))
+        check("no temporary files are left", not list(tmp.glob(".export-*")))
+        self.js(pics, "GME.closeLightbox(); 1")
+        yield 0.6  # clicks right after closing belong to the closing gesture
+        box = self.js(pics, """(() => {
+          const rect = document.querySelector('#content svg[viewBox="0 0 160 80"] rect');
+          rect.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+          const st = GME.lightboxState(); GME.exportLightbox('svg'); return JSON.stringify(st); })()""")
+        yield lambda: "v" in box and len(requests) > 2
+        st = json.loads(box["v"]) if box["v"].startswith("{") else {}
+        check("inline graphic opens in the lightbox", st.get("kind") == "svg" and st.get("name") == "graphic-1" and st.get("w") == 160 and st.get("h") == 80, box["v"])
+        check("inline graphic exports as SVG", requests[-1].get("svg", "").startswith("<svg") and 'width="160"' in requests[-1].get("svg", ""), requests[-1].get("svg", "")[:120])
 
     def script(self):
         app = self.app
@@ -439,43 +478,11 @@ class Driver:
         yield lambda: "v" in box
         check("click beside the picture closes the lightbox", box["v"] == "true", box["v"])
 
+        # Intercept the window's save prompt. Listening on the preview as
+        # well would still let the window open a real desktop file chooser.
         requests = []
-        pics.preview.connect("export-image", lambda _p, req: requests.append(json.loads(req)))
-        self.js(pics, "GME.openLightbox(document.querySelector('#content .mermaid > svg')); GME.exportLightbox('pdf'); 1")
-        yield lambda: requests
-        req = requests[-1]
-        svg = req.get("svg", "")
-        check("diagram export names the diagram", req.get("name") == "diagram-1" and req.get("kind") == "diagram", str({k: v for k, v in req.items() if k != "svg"}))
-        check("diagram export draws labels as SVG text", "<foreignObject" not in svg and "<text" in svg and "Lightbox" in svg, svg[:200])
-        out = {}
-        target = tmp / "export-diagram.pdf"
-        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
-        yield lambda: "err" in out
-        check("diagram exports as PDF", out["err"] is None and target.read_bytes().startswith(b"%PDF"), str(out["err"]))
-        self.shot("03c-lightbox")
-        self.js(pics, "GME.closeLightbox(); GME.openLightbox(document.querySelector('#content img')); GME.exportLightbox('png'); 1")
-        yield lambda: len(requests) > 1
-        req = requests[-1]
-        check("image export sends the image address", req.get("kind") == "image" and req.get("src", "").startswith("file:") and req.get("name") == "picture", str(req))
-        out = {}
-        target = tmp / "export-image.png"
-        win.export_image_to(req, Gio.File.new_for_path(str(target)), lambda err: out.setdefault("err", err))
-        yield lambda: "err" in out
-        check("image exports as PNG", out["err"] is None and target.read_bytes().startswith(b"\x89PNG"), str(out["err"]))
-        umask = os.umask(0o022)
-        os.umask(umask)
-        check("exported file gets the normal file mode", (target.stat().st_mode & 0o777) == (0o666 & ~umask), oct(target.stat().st_mode))
-        check("no temporary files are left", not list(tmp.glob(".export-*")))
-        self.js(pics, "GME.closeLightbox(); 1")
-        yield 0.6  # clicks right after closing belong to the closing gesture
-        box = self.js(pics, """(() => {
-          const rect = document.querySelector('#content svg[viewBox="0 0 160 80"] rect');
-          rect.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-          const st = GME.lightboxState(); GME.exportLightbox('svg'); return JSON.stringify(st); })()""")
-        yield lambda: "v" in box and len(requests) > 2
-        st = json.loads(box["v"]) if box["v"].startswith("{") else {}
-        check("inline graphic opens in the lightbox", st.get("kind") == "svg" and st.get("name") == "graphic-1" and st.get("w") == 160 and st.get("h") == 80, box["v"])
-        check("inline graphic exports as SVG", requests[-1].get("svg", "").startswith("<svg") and 'width="160"' in requests[-1].get("svg", ""), requests[-1].get("svg", "")[:120])
+        with patch.object(win, "export_image", side_effect=lambda page, req: requests.append(req)):
+            yield from self.check_exports(pics, requests)
         self.js(pics, "GME.closeLightbox(); 1")
         pics.buffer.set_modified(False)
         win.tab_view.close_page(win.tab_view.get_page(pics))
