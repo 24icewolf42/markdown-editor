@@ -19,7 +19,7 @@ LIST_RE = re.compile(
     r"(?P<rest>.*)$"
 )
 QUOTE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<quote>(?:>[ \t]?)+)(?P<rest>.*)$")
-FRONT_MATTER_RE = re.compile(r"\A(---|\+\+\+)[ \t]*\r?\n.*?\r?\n\1[ \t]*(?:\r?\n|\Z)", re.S)
+FRONT_MATTER_RE = re.compile(r"\A(---|\+\+\+)[ \t]*\r?\n(?:(.*?)\r?\n)??\1[ \t]*(?:\r?\n|\Z)", re.S)
 
 
 # --------------------------------------------------------------------------
@@ -331,14 +331,13 @@ def word_count(text: str) -> int:
 # ---------------------------------------------------------------------------
 # Marp slide decks
 
-_FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 _MARP_TRUE_RE = re.compile(r"^marp[ \t]*:[ \t]*(?:true|True|TRUE)[ \t]*(?:#.*)?$", re.M)
 
 
 def is_marp(text: str) -> bool:
     """Whether the YAML front matter at the start of ``text`` says ``marp: true``."""
-    m = _FRONT_MATTER_RE.match(text)
-    return bool(m and _MARP_TRUE_RE.search(m.group(1)))
+    m = FRONT_MATTER_RE.match(text) if text.startswith("---") else None
+    return bool(m and _MARP_TRUE_RE.search(m.group(2) or ""))
 
 
 MARP_BUILTIN_THEMES = frozenset({"default", "gaia", "uncover"})
@@ -355,8 +354,8 @@ _CSS_IMPORT_RE = re.compile(r"""@import(?:-theme)?\s+(?:url\()?\s*["']([^"']+)["
 def marp_theme(text: str) -> str | None:
     """A Marp deck's ``theme`` global directive: from the front matter or a
     ``<!-- theme: name -->`` comment (the last one wins, as in Marp)."""
-    m = _FRONT_MATTER_RE.match(text)
-    t = _MARP_THEME_RE.search(m.group(1)) if m else None
+    m = FRONT_MATTER_RE.match(text) if text.startswith("---") else None
+    t = _MARP_THEME_RE.search(m.group(2) or "") if m else None
     name = t.group(1) if t else None
     body = text[m.end() :] if m else text
     if "<!--" in body:

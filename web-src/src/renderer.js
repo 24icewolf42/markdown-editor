@@ -95,12 +95,12 @@ function inlineText(tokens) {
 // are blanked rather than removed so source line numbers stay aligned.
 
 function splitFrontMatter(src) {
-  const m = /^(---|\+\+\+)[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*(?:\r?\n|$)/.exec(src);
+  const m = /^(---|\+\+\+)[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??\1[ \t]*(?:\r?\n|$)/.exec(src);
   if (!m) return { body: src, frontMatter: null };
   const block = m[0];
   const lines = block.split("\n").length - (block.endsWith("\n") ? 1 : 0);
   const body = "\n".repeat(lines) + src.slice(block.length);
-  return { body, frontMatter: { kind: m[1] === "---" ? "yaml" : "toml", raw: m[2] } };
+  return { body, frontMatter: { kind: m[1] === "---" ? "yaml" : "toml", raw: m[2] || "" } };
 }
 
 function renderFrontMatter(fm) {
@@ -179,6 +179,37 @@ md.use(dollarmath, {
       return `<span class="math-error" title="${escapeHtml(e.message)}">${escapeHtml(content)}</span>`;
     }
   },
+});
+
+// Some Markdown exporters double-escape TeX commands and mix raw and
+// escaped underscores in identifiers. Keep TeX row breaks in environments,
+// display math and code intact. Infer identifier spelling only in sections
+// that actually contain the mixed form (e.g. file_id\_{bytes}).
+md.core.ruler.push("inline_math_escapes", (st) => {
+  let formulas = [];
+  let mixed = false;
+  function finishSection() {
+    if (mixed) {
+      for (const t of formulas) {
+        t.content = t.content.replace(/\b[a-zA-Z]{2,}(?:_[a-zA-Z]{2,})+\b/g,
+          (name) => name.replaceAll("_", "\\_"));
+      }
+    }
+    formulas = [];
+    mixed = false;
+  }
+  for (const block of st.tokens) {
+    if (block.type === "heading_open") finishSection();
+    if (block.type !== "inline") continue;
+    for (const t of block.children) {
+      if (t.type !== "math_inline" || t.content.includes("\\begin")) continue;
+      t.content = t.content.replace(/(^|[^\\])\\\\(land|lor|mathrm)\b/g, "$1\\$2");
+      if (!t.content.includes("_") || /\\(?!_)/.test(t.content)) continue;
+      if (/\b[a-zA-Z]{2,}_[a-zA-Z]{2,}\\_\{[a-zA-Z]+\}/.test(t.content)) mixed = true;
+      formulas.push(t);
+    }
+  }
+  finishSection();
 });
 
 // Hugo shortcodes ({{< name args >}} / {{% name %}}) are shown as badges: the
@@ -348,7 +379,8 @@ function fenceInfo(info) {
 
 md.renderer.rules.fence = (tokens, idx, opts, env) => {
   const t = tokens[idx];
-  const { lang, rest } = fenceInfo(t.info);
+  // markdown-it-attrs moves {.mermaid ...} from the info string to class.
+  const { lang, rest } = fenceInfo(t.info.trim() || t.attrGet("class"));
   const line = t.attrGet("data-line");
   const lineAttr = line !== null ? ` data-line="${line}"` : "";
   const content = t.content;
@@ -632,7 +664,7 @@ function splitChunks(body) {
   let htmlBlock = false; // ends at a blank line
   let depth = 0; // open <details>/<div> elements spanning blank lines
   let paragraph = false; // previous line continues a paragraph
-  let footnotes = false; // footnote syntax outside code
+  let needsWholeDocument = false;
   let inList = false; // inside a list item (indented lines continue it)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -677,7 +709,11 @@ function splitChunks(body) {
       paragraph = false;
       continue;
     }
-    if (!footnotes && line.includes("^") && FOOTNOTE_SYNTAX.test(line.replace(/(`+)[^`]*?\1/g, ""))) footnotes = true;
+    if (!needsWholeDocument && line.includes("^") && FOOTNOTE_SYNTAX.test(line.replace(/(`+)[^`]*?\1/g, ""))) needsWholeDocument = true;
+    // List indentation determines whether a definition is code or a reference.
+    // Let markdown-it resolve these in context across all sections.
+    if (line.includes("]:") && (/^(?: {0,3}>[ \t]?)*\s*(?:[-*+]|\d{1,9}[.)])[ \t]+\[/.test(line) ||
+        (inList && /^[ \t]+\[/.test(line)))) needsWholeDocument = true;
     const d = paragraph ? null : REF_DEF_LINE.exec(line);
     if (d) {
       // Strip blockquote markers: definitions apply document-wide.
@@ -706,7 +742,7 @@ function splitChunks(body) {
     paragraph = !blank && !heading && !htmlBlock && !comment && !indentedCode && !BLOCK_ENDERS.test(line);
   }
   chunks.push({ start, text: lines.slice(start).join("\n") });
-  return { chunks, defs: defs.join("\n"), footnotes };
+  return { chunks, defs: defs.join("\n"), needsWholeDocument };
 }
 
 function htmlDepth(line) {
@@ -785,9 +821,9 @@ function render(src) {
   }
   // Footnotes and abbreviations are numbered/resolved document-wide by their
   // plugins: such documents render as one chunk.
-  // (footnote syntax outside code, or abbreviation definitions).
+  // The same applies to reference definitions nested in lists.
   let split = splitChunks(body);
-  if (split.footnotes || /^\s*\*\[[^\]]+\]:/m.test(body)) split = { chunks: [{ start: 0, text: body }], defs: "" };
+  if (split.needsWholeDocument || /^\s*\*\[[^\]]+\]:/m.test(body)) split = { chunks: [{ start: 0, text: body }], defs: "" };
   const chunks = split.chunks;
   const refs = documentReferences(split.defs);
   const prefix = `${state.options.collapseChangelogs ? 1 : 0}\u0000${refs.sig}\u0000`;

@@ -34,6 +34,14 @@ class HeadingTests(unittest.TestCase):
             (2, "Two", 13, "custom"),
         ])
 
+    def test_empty_front_matter(self):
+        for marker in ("---", "+++"):
+            text = "\n".join([marker, marker, "# Visible", "", "marp: true", "theme: gaia", marker])
+            self.assertEqual(mu.front_matter_lines(text), 2)
+            self.assertEqual(mu.parse_headings(text)[0].line, 2)
+            self.assertFalse(mu.is_marp(text))
+            self.assertIsNone(mu.marp_theme(text))
+
     def test_toc(self):
         hs = mu.parse_headings("# T\n## A\n### B\n## A\n")
         self.assertEqual(mu.table_of_contents(hs), "- [A](#a)\n  - [B](#b)\n- [A](#a-1)\n")

@@ -33,7 +33,28 @@ function check(name, ok, detail = "") {
   if (!ok) failed++;
 }
 
+const mathExample = String.raw`$file_id$ and $file_id\_{bytes}$ and $x_i$
+
+$V\_{mask}[2] = (V\_{mask}[2] \\land \\mathrm{0x0F}) \\lor \\mathrm{0x40}$
+
+$\begin{matrix}a\\land\end{matrix}$
+
+# Other
+
+$ab_cd$ and $a \land b$`;
+GME.render(mathExample);
+const formulas = [...document.querySelectorAll("#content .math.inline")];
+const tex = formulas.map((f) => f.querySelector("annotation")?.textContent);
+check("mixed identifier spelling keeps literal underscores", tex[0] === "file\\_id" && tex[1] === "file\\_id\\_{bytes}");
+check("bit mask has inline operators and upright hex", formulas[3].querySelector(".katex-html").textContent.replace(/\s/g, "").includes("∧0x0F)∨0x40") &&
+  !formulas[3].querySelector(".newline"));
+check("TeX subscripts, matrix rows and normal commands preserved", tex[2] === "x_i" &&
+  tex[4] === "\\begin{matrix}a\\\\land\\end{matrix}" && tex[5] === "ab_cd" && tex[6] === "a \\land b");
+check("inline math matches whole document", whole(mathExample) === chunked(mathExample));
+
 const same = {
+  "reference defined in a list item": "# A\n\n[foo]\n\n# B\n\n- [foo]: /foo\n",
+  "reference indented inside a list": "# A\n\n[foo]\n\n# B\n\n1. item\n\n    [foo]: /foo\n",
   "inline footnotes across sections": "# A\n\nx^[one]\n\n# B\n\ny^[two]\n",
   "indented footnote definition": "# A\n\n- x[^1]\n\n  [^1]: note\n\n# B\n\ntext\n",
   "reference definition in another section": "# A\n\nsee [x]\n\n# B\n\n[x]: http://a.example\n",
@@ -62,6 +83,23 @@ for (const [name, src] of Object.entries(same)) {
   const b = chunked(src);
   check(`same output: ${name}`, a === b, a === b ? "" : `\n  whole:   ${a}\n  chunked: ${b}`);
 }
+
+for (const marker of ["---", "+++"]) {
+  GME.render([marker, marker, "# Visible", "", marker, "Body"].join("\n"));
+  check("empty front matter preserves heading " + marker, ids() === "visible");
+}
+GME.render("~~~{.mermaid}\ngraph LR\nA --> B\n~~~");
+check("attribute fence renders a diagram", !!document.querySelector("#content .mermaid"));
+const diagram = "graph TD\n    A --> B\n";
+const pdfFence = "```{.mermaid format=pdf width=300 theme='neutral'}\n" + diagram + "```";
+GME.render("# Architecture\n\n" + pdfFence + "\n\n- Example\n\n  " + pdfFence.replaceAll("\n", "\n  "));
+const sources = [...document.querySelectorAll("#content .mermaid + .mermaid-source")];
+check("Mermaid with PDF attributes at top level and in lists", sources.length === 2 &&
+  sources.every((source) => source.textContent === diagram));
+GME.render("~~~{#example .js}\nconst a = 1;\n~~~");
+check("attribute fence highlights code", !!document.querySelector("#content .language-js .hljs-keyword"));
+GME.render("~~~js {.mermaid}\nconst a = 1;\n~~~");
+check("explicit fence language wins", !!document.querySelector("#content .language-js .hljs-keyword"));
 
 GME.render("# Intro\n\nA\n\n# Intro\n\nB\n");
 check("duplicate ids numbered", ids() === "intro,intro-1", ids());
