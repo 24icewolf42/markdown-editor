@@ -8,6 +8,11 @@ on:
     branches: ["**"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      build_ref:
+        description: Optional tag or commit to rebuild without publishing
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,6 +22,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        id: checkout
+        with:
+          ref: ${{ inputs.build_ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -40,7 +48,7 @@ jobs:
           git add --intent-to-add ../markdown_editor/web/vendor
           git diff --exit-code --stat HEAD -- ../markdown_editor/web/vendor
       - name: Tag matches the application version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && !inputs.build_ref
         run: |
           version="$(python3 -c 'from markdown_editor import VERSION; print(VERSION)')"
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
@@ -50,6 +58,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        id: checkout
+        with:
+          ref: ${{ inputs.build_ref }}
       - name: Build AppImage
         run: |
           sudo apt-get install -y --no-install-recommends zsync
@@ -71,6 +82,9 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v7
+        id: checkout
+        with:
+          ref: ${{ inputs.build_ref }}
       - name: Bundle name
         id: name
         run: echo "bundle=markdown-editor-$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' markdown_editor/__init__.py)-x86_64.flatpak" >> "$GITHUB_OUTPUT"
@@ -79,7 +93,7 @@ jobs:
           command -v python3 >/dev/null || dnf install -y python3
           tag=""
           case "$GITHUB_REF" in refs/tags/*) tag="--tag $GITHUB_REF_NAME" ;; esac
-          python3 packaging/flathub/generate.py build/flathub --commit "$GITHUB_SHA" $tag
+          python3 packaging/flathub/generate.py build/flathub --commit "${{ steps.checkout.outputs.commit }}" $tag
           cat build/flathub/io.github._24icewolf42.markdown-editor.yml
       - name: Flathub lint (manifest and AppStream metadata)
         run: |
@@ -91,7 +105,7 @@ jobs:
           cd "$work"
           # Screenshot URLs name the release tag; before it exists, check the
           # same files at this commit.
-          case "$GITHUB_REF" in refs/tags/*) ;; *) sed -i "s|/markdown-editor/v[0-9.]*/docs/|/markdown-editor/$GITHUB_SHA/docs/|" data/*.metainfo.xml ;; esac
+          case "$GITHUB_REF" in refs/tags/*) ;; *) sed -i "s|/markdown-editor/v[0-9.]*/docs/|/markdown-editor/${{ steps.checkout.outputs.commit }}/docs/|" data/*.metainfo.xml ;; esac
           lint() { flatpak run --filesystem="$work" --command=flatpak-builder-lint org.flatpak.Builder "$@"; }
           lint manifest flathub/io.github._24icewolf42.markdown-editor.yml
           lint appstream data/io.github._24icewolf42.markdown-editor.metainfo.xml
@@ -99,7 +113,7 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: .flatpak-builder
-          key: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}-${{ github.sha }}
+          key: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}-${{ steps.checkout.outputs.commit }}
           restore-keys: flatpak-builder-${{ hashFiles('packaging/flatpak/*') }}-
       # Builds the pushed commit as Flathub's builders would, Node.js bundle
       # included. (flathub-infra/flatpak-github-actions, used before, is
@@ -107,7 +121,10 @@ jobs:
       - name: Build
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --repo=repo --disable-rofiles-fuse --install-deps-from=flathub --force-clean \
+          # The container already supplies GNOME 51. Updating its SDK across
+          # overlay layers can fail with EXDEV. Only Node is missing.
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Sdk.Extension.node24//26.08
+          flatpak-builder --repo=repo --disable-rofiles-fuse --force-clean \
             --default-branch=stable --arch=x86_64 \
             build-dir build/flathub/io.github._24icewolf42.markdown-editor.yml
       # Unsigned: a bundle naming the signed Innovyria repository would need
@@ -125,7 +142,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.build_ref
     needs: [appimage, flatpak]
     runs-on: ubuntu-24.04
     permissions:
